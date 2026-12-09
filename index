@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The Harmony Door</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#fbf6ee;--card:#fff;--ink:#2a1f1a;--mute:#7a6a60;--red:#b3262e;--green:#1f6b45;--gold:#c8962b;--line:#e6d9c8}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14201a;--card:#1c2c24;--ink:#f4ece0;--mute:#a9b8ac;--red:#e0555c;--green:#5fc08a;--gold:#e3b550;--line:#2f4538}}
+:root[data-theme="dark"]{--bg:#14201a;--card:#1c2c24;--ink:#f4ece0;--mute:#a9b8ac;--red:#e0555c;--green:#5fc08a;--gold:#e3b550;--line:#2f4538}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,'Times New Roman',serif;min-height:100vh;display:flex;justify-content:center;padding:24px 12px}
+main{width:100%;max-width:560px;text-align:center}
+h1{font-size:28px;margin:8px 0 4px;color:var(--red)}
+p{color:var(--mute);line-height:1.5;margin:8px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-top:16px}
+input,button{font:inherit;border-radius:10px;border:1px solid var(--line);padding:12px 14px;width:100%;margin-top:10px;background:var(--bg);color:var(--ink)}
+button{background:var(--green);color:#fff;border:0;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:8px}.row button{margin-top:10px}
+.hidden{display:none}
+.err{color:var(--red);min-height:1.2em}
+#stage{position:relative;overflow:hidden;height:392px;border:1px solid var(--line);border-radius:12px;background:var(--bg);margin-top:12px}
+#roll{position:absolute;left:0;top:0;will-change:transform}
+#head{position:absolute;left:70px;top:0;bottom:0;width:2px;background:var(--gold);z-index:2}
+.lab{position:absolute;left:4px;font-size:10px;color:var(--mute);z-index:3;background:var(--bg);padding:0 3px;border-radius:4px}
+.sl{stroke:var(--line);stroke-width:1}.bl{stroke:var(--mute);stroke-width:1;opacity:.5}
+.bn{font:10px Georgia;fill:var(--mute)}
+.n circle{fill:var(--card);stroke:var(--mute);stroke-width:1.5}
+.n rect{fill:var(--line)}
+.n text{font:700 9px Georgia;fill:var(--ink);text-anchor:middle}
+.n.act circle{fill:var(--gold);stroke:var(--gold)}.n.act rect{fill:var(--gold);opacity:.5}
+.n.hit circle,.n.hit rect{fill:var(--green);stroke:var(--green)}
+.n.miss circle,.n.miss rect{fill:var(--red);stroke:var(--red)}
+.n.act text,.n.hit text,.n.miss text{fill:#fff}
+#win h2{color:var(--green);font-size:26px}
+details{margin-top:16px;text-align:left}summary{color:var(--mute);cursor:pointer}
+#log{text-align:left;font:11px/1.4 monospace;white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:260px;overflow:auto;color:var(--ink)}
+</style>
+</head>
+<body>
+<main>
+<div style="font-size:40px" aria-hidden="true">🎄</div>
+<h1>The Harmony Door</h1>
+<p>Two locks guard the gift. The first needs a word. The second needs voices.</p>
+
+<section class="card" id="s1">
+  <p>Name the song.</p>
+  <input id="pw" placeholder="Song title" autocomplete="off" autocapitalize="off">
+  <div class="err" id="err1"></div>
+  <button id="go1">Open lock one</button>
+</section>
+
+<section class="card hidden" id="s2">
+  <p id="hint"></p>
+  <div id="stage"><div id="head"></div><div id="roll"></div></div>
+  <p id="status">Tap Play when your singers are ready.</p>
+  <p id="score"></p>
+  <div class="row">
+    <button id="play">▶ Play</button>
+    <button class="alt" id="reset">↺ Reset</button>
+    <button class="alt" id="prev">🔊 Listen</button>
+  </div>
+</section>
+
+<section class="card hidden" id="win">
+  <h2>🔔 The door opens!</h2>
+  <p id="msg"></p>
+</section>
+<details id="dbgbox"><summary>🛠 Debug</summary>
+<div class="row"><button class="alt" id="mictest">Test microphone</button><button class="alt" id="copylog">Copy log</button></div>
+<pre id="log"></pre></details>
+</main>
+
+<script>
+// ===== Settings =====
+const ANSWER="joytotheworld";   // letters only, lowercase
+const BPM=72, TOL=50, SNR=14;   // tempo, pitch tolerance (±cents), sensitivity (dB)
+const COUNT=4;                  // count-in beats
+const PASS_TOTAL=0.65, PASS_EACH=0.35; // overall and per-voice share of notes that must be hit
+const VOICES=["Melody","Alto","Tenor","Baritone"];
+const HINT="Sing along with the scrolling notes. Green means you nailed it; red means a miss. Tap Listen to hear the parts first.";
+const REWARD="Merry Christmas! Your gift is hidden under the tree.";
+// Melody entered as [beats, MIDI note, chord]; harmony parts are built from the chord (key of C, 4/4, 16 bars)
+const MEL=[
+[1.5,72,'C'],[.5,71,'G'],[1.5,69,'F'],[.5,67,'C'],
+[1.5,65,'F'],[.5,64,'C'],[1,62,'G'],[1,60,'C'],
+[1,67,'C'],[1,67,'C'],[1,69,'F'],[1,69,'F'],
+[1,67,'C'],[1,65,'F'],[1,64,'C'],[1,62,'G'],
+[1,64,'C'],[1,64,'C'],[1,65,'F'],[1,65,'F'],
+[1,64,'C'],[1,62,'G'],[1,60,'C'],[1,62,'G'],
+[2,64,'C'],[2,62,'G'],
+[4,60,'C'],
+[.5,60,'C'],[.5,62,'G'],[1,64,'C'],[.5,64,'C'],[.5,65,'F'],[1,67,'C'],
+[1,69,'F'],[1,67,'C'],[2,64,'C'],
+[.5,62,'G'],[.5,64,'C'],[1,65,'F'],[.5,65,'F'],[.5,67,'C'],[1,69,'F'],
+[1,71,'G'],[1,69,'F'],[2,67,'C'],
+[1.5,72,'C'],[.5,71,'G'],[1.5,69,'F'],[.5,67,'C'],
+[1.5,65,'F'],[.5,64,'C'],[1,62,'G'],[1,60,'C'],
+[2,62,'G'],[2,59,'G'],
+[4,60,'C']];
+// =====================
+const $=id=>document.getElementById(id);
+const LOGS=[];
+function dbg(m){const l=(performance.now()/1000).toFixed(2)+"s "+m;LOGS.push(l);console.log("[dbg]",m);const e=document.getElementById("log");if(e){e.textContent=LOGS.join("\n");e.scrollTop=1e9}}
+const CH={C:[0,4,7],F:[5,9,0],G:[7,11,2]};
+const below=(p,c,lim)=>{for(let m=c-1;m>=lim;m--)if(p.includes(m%12))return m;return c-12};
+let T=0;const notes=[];
+MEL.forEach(([d,m,c])=>{const p=CH[c],a=below(p,m,m-12),t=below(p,a,a-12),b=below(p,t-2,t-16);
+ [m,a,t,b].forEach((x,v)=>notes.push({v,s:T,d,m:x,st:0,heard:0,cls:""}));T+=d;});
+const TOTAL=T, beatMs=60000/BPM;
+const stepOf=m=>[0,0,1,1,2,3,3,4,4,5,5,6][m%12]+7*Math.floor(m/12);
+const LET={0:'C',2:'D',4:'E',5:'F',7:'G',9:'A',11:'B'};
+const PX=52,PLAYX=70,LANE=98,SP=7,R=8;
+const W=TOTAL*PX+PLAYX+300,H=LANE*4;
+const mn=VOICES.map((_,v)=>Math.min(...notes.filter(n=>n.v===v).map(n=>stepOf(n.m))));
+const Y=(v,st)=>v*LANE+LANE-20-(st-mn[v])*SP;
+let svg=`<svg width="${W}" height="${H}" xmlns="http://www.w3.org/2000/svg">`;
+VOICES.forEach((_,v)=>{for(let i=0;i<5;i++){const y=Y(v,mn[v]+2*i);svg+=`<line class="sl" x1="0" x2="${W}" y1="${y}" y2="${y}"/>`}});
+for(let b=0;b<=16;b++){const x=b*4*PX;svg+=`<line class="bl" x1="${x}" x2="${x}" y1="0" y2="${H}"/>`;if(b<16)svg+=`<text class="bn" x="${x+4}" y="${H-3}">${b+1}</text>`}
+notes.forEach((n,i)=>{const cx=n.s*PX+R,cy=Y(n.v,stepOf(n.m));
+ svg+=`<g id="n${i}" class="n"><rect x="${cx}" y="${cy-2}" width="${Math.max(0,n.d*PX-R-4)}" height="4" rx="2"/><circle cx="${cx}" cy="${cy}" r="${R}"/><text x="${cx}" y="${cy+3}">${LET[n.m%12]}</text></g>`});
+$("roll").innerHTML=svg+"</svg>";
+VOICES.forEach((t,v)=>{const d=document.createElement("div");d.className="lab";d.style.top=(v*LANE+4)+"px";d.textContent=t;$("stage").appendChild(d)});
+notes.forEach((n,i)=>n.el=$("n"+i));
+$("hint").textContent=HINT;
+
+const go1=()=>{const v=$("pw").value.toLowerCase().replace(/[^a-z]/g,"");
+ if(v===ANSWER){$("s1").classList.add("hidden");$("s2").classList.remove("hidden")}else $("err1").textContent="Not quite. Try again."};
+$("go1").onclick=go1;$("pw").onkeydown=e=>{if(e.key==="Enter")go1()};
+
+let mode="idle",t0=0,off=0,last=0,lastK=null,ctx,an,buf,oscs=[],aT=0,slow=0;
+const getCtx=()=>{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume();return ctx};
+async function ensureMic(){getCtx();if(an)return;
+ dbg("ensureMic: asking for microphone, audio context is "+ctx.state);
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw Object.assign(new Error("navigator.mediaDevices is missing (page needs https, or the embed needs allow=microphone)"),{name:"NoMediaDevices"});
+ let s;
+ try{s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+ catch(e){dbg("first attempt failed: "+e.name+": "+e.message+" (retrying with plain audio)");s=await navigator.mediaDevices.getUserMedia({audio:true})}
+ dbg("microphone granted: "+(s.getAudioTracks()[0].label||"unnamed input"));
+ await ctx.resume();
+ an=ctx.createAnalyser();an.fftSize=32768;an.smoothingTimeConstant=.5;ctx.createMediaStreamSource(s).connect(an);buf=new Float32Array(an.frequencyBinCount)}
+function spec(){an.getFloatFrequencyData(buf);const bw=ctx.sampleRate/an.fftSize,s=[];
+ for(let i=Math.floor(90/bw);i<1500/bw;i+=4)s.push(buf[i]);s.sort((a,b)=>a-b);return{bw,fl:s[s.length>>1]}}
+function lit(m,sp){const f=440*2**((m-69)/12),lo=Math.floor(f*2**(-TOL/1200)/sp.bw),hi=Math.ceil(f*2**(TOL/1200)/sp.bw);
+ let mx=-200;for(let i=lo;i<=hi;i++)if(buf[i]>mx)mx=buf[i];return mx-sp.fl>SNR&&mx>-90}
+function beep(){const c=getCtx(),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;
+ g.gain.setValueAtTime(.15,c.currentTime);g.gain.exponentialRampToValueAtTime(.0001,c.currentTime+.12);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+.15)}
+function setCls(n,act){const c="n"+(["","hit","miss"][n.st]?" "+["","hit","miss"][n.st]:"")+(act&&n.st===0?" act":"");
+ if(c!==n.cls){n.cls=c;n.el.setAttribute("class",c)}}
+function clear(){oscs.forEach(o=>{try{o.stop()}catch(e){}});oscs=[];notes.forEach(n=>{n.st=0;n.heard=0;setCls(n,false)});
+ $("roll").style.transform=`translateX(${PLAYX}px)`;$("score").textContent="";lastK=null}
+function reset(){mode="idle";clear();$("status").textContent="Tap Play when your singers are ready."}
+$("reset").onclick=reset;
+
+$("play").onclick=async()=>{dbg("Play pressed, mode="+mode);if(mode!=="idle")return;
+ try{await ensureMic()}catch(e){dbg("MIC ERROR "+e.name+": "+e.message);$("dbgbox").open=true;$("status").textContent="Microphone problem ("+(e.name||"error")+"). See Debug below.";return}
+ clear();mode="play";off=COUNT;t0=performance.now();last=t0;requestAnimationFrame(loop)};
+
+$("prev").onclick=async()=>{dbg("Listen pressed, mode="+mode);if(mode!=="idle")return;const c=getCtx();await c.resume();clear();mode="prev";off=0;
+ const ts=performance.now(),at=c.currentTime+.4;aT=at;last=ts;
+ dbg("audio ctx "+c.state+", sampleRate="+c.sampleRate+", baseLatency="+(c.baseLatency||0).toFixed(3)+"s, outputLatency="+(c.outputLatency||0).toFixed(3)+"s");
+ notes.forEach(n=>{const o=c.createOscillator(),g=c.createGain(),a=at+n.s*beatMs/1000,e=a+n.d*beatMs/1000-.03;
+  o.type="triangle";o.frequency.value=440*2**((n.m-69)/12);g.gain.setValueAtTime(.0001,a);
+  g.gain.exponentialRampToValueAtTime(.06,a+.04);g.gain.exponentialRampToValueAtTime(.0001,e);
+  o.connect(g).connect(c.destination);o.start(a);o.stop(e+.02);oscs.push(o)});
+ dbg("scheduled "+notes.length+" notes in "+Math.round(performance.now()-ts)+"ms");$("status").textContent="Listening to the parts…";requestAnimationFrame(loop)};
+
+function loop(now){if(mode==="idle")return;
+ const dt=now-last;last=now;if(dt>100&&slow++<5)dbg("slow frame: "+Math.round(dt)+"ms");const bp=mode==="prev"?(ctx.currentTime-aT-(ctx.outputLatency||ctx.baseLatency||0))*1000/beatMs:(now-t0)/beatMs-off;
+ $("roll").style.transform=`translateX(${PLAYX-Math.max(bp,0)*PX}px)`;
+ if(mode==="play"&&bp<0){const k=Math.floor(bp);if(k!==lastK){lastK=k;beep();$("status").textContent="Get ready… "+(-k)}}
+ else if(mode==="play"&&lastK!==99){lastK=99;$("status").textContent="Sing!"}
+ const sp=mode==="play"&&bp>=0?spec():null,c={};
+ for(const n of notes){
+  const act=bp>=n.s&&bp<n.s+n.d;
+  if(n.st===0){
+   if(act&&sp){if(c[n.m]===undefined)c[n.m]=lit(n.m,sp);
+    if(c[n.m]){n.heard+=dt;if(n.heard>=Math.min(300,n.d*beatMs*.4))n.st=1}}
+   else if(bp>=n.s+n.d&&mode==="play")n.st=2}
+  setCls(n,act)}
+ if(bp>=TOTAL+.3){mode==="play"?finish():reset();return}
+ requestAnimationFrame(loop)}
+
+function finish(){mode="idle";
+ const per=VOICES.map((_,v)=>{const a=notes.filter(n=>n.v===v);return a.filter(n=>n.st===1).length/a.length});
+ const tot=notes.filter(n=>n.st===1).length/notes.length;
+ $("score").textContent=VOICES.map((t,v)=>t+" "+Math.round(per[v]*100)+"%").join(" · ")+" · Overall "+Math.round(tot*100)+"%";
+ if(tot>=PASS_TOTAL&&per.every(p=>p>=PASS_EACH)){
+  $("status").textContent="Beautiful harmony!";$("s2").classList.add("hidden");$("win").classList.remove("hidden");$("msg").textContent=REWARD;
+  $("win").appendChild($("score"))
+ }else $("status").textContent="Close! Every part needs to sing. Tap Reset, then Play to try again."}
+dbg("page: "+location.protocol+"//"+(location.host||"(local file)")+"  secure="+isSecureContext+"  inIframe="+(window.top!==window.self));
+dbg("mediaDevices="+!!navigator.mediaDevices+"  AudioContext="+!!(window.AudioContext||window.webkitAudioContext));
+try{const pp=document.permissionsPolicy||document.featurePolicy;if(pp&&pp.allowsFeature)dbg("page policy allows microphone="+pp.allowsFeature("microphone"))}catch(e){}
+if(navigator.permissions)navigator.permissions.query({name:"microphone"}).then(q=>{dbg("microphone permission="+q.state);q.onchange=()=>dbg("microphone permission now "+q.state)}).catch(e=>dbg("permissions.query: "+e.name));
+dbg("browser: "+navigator.userAgent);
+$("mictest").onclick=async()=>{try{dbg("TEST: asking for microphone…");const st=await navigator.mediaDevices.getUserMedia({audio:true});const t=st.getAudioTracks()[0];
+ dbg("TEST OK: "+(t.label||"unnamed")+" ("+t.readyState+")");const d=await navigator.mediaDevices.enumerateDevices();dbg("audio inputs found: "+d.filter(x=>x.kind==="audioinput").length);st.getTracks().forEach(x=>x.stop())}
+ catch(e){dbg("TEST FAILED "+e.name+": "+e.message)}};
+$("copylog").onclick=()=>{navigator.clipboard.writeText(LOGS.join("\n")).then(()=>dbg("log copied"),()=>dbg("copy blocked; select the text instead"))};
+</script>
+</body>
+</html>
